@@ -11,6 +11,8 @@ from time import perf_counter
 from typing import Any
 
 from app.agents.models import AgentExecution, AgentExecutionPlan, AgentInput, AgentResult, AgentStatus, AgentTraceEntry, ExecutionTrace
+from app.rag.grounded_summary import render_summary, summary_candidates, summary_prompt
+from app.rag.prompt import PromptBudgetExceeded
 from app.threat_analysis.cti_mapper import cve_mentions
 
 
@@ -50,7 +52,7 @@ class CTIAgentOrchestrator:
         if not {"query_planning", "retrieval", "evidence_response"}.issubset(names):
             raise ValueError("Execution plan must include planning, retrieval, and evidence response.")
 
-    def _response(self, query: str, results: dict[str, AgentResult], max_new_tokens: int | None):
+    def _response(self, query: str, results: dict[str, AgentResult], max_new_tokens: int | None, response_mode: str):
         refs = results["retrieval"].evidence_references if "retrieval" in results else []
         registry = {f"[S{i}]": ref.excerpt.strip() for i, ref in enumerate(refs[:8], 1) if ref.excerpt.strip()}
         geographic = results.get("geographic")
@@ -89,17 +91,36 @@ class CTIAgentOrchestrator:
             f"Question: {json.dumps(query, ensure_ascii=False)}"
         )
         executor = ThreadPoolExecutor(max_workers=1)
+        deadline = perf_counter() + self.generation_timeout
+        summary_warnings = []
         try:
+            if response_mode == "grounded_summary":
+                candidates = summary_candidates(titled_registry)
+                if candidates:
+                    analyst_prompt = summary_prompt(query, titled_registry, candidates)
+                    future = executor.submit(self._select_evidence, analyst_prompt, 32)
+                    try:
+                        selected = str(future.result(timeout=max(0, deadline - perf_counter()))).strip()
+                    except PromptBudgetExceeded:
+                        summary_warnings.append("The complete summary prompt exceeded the model input budget.")
+                    else:
+                        summary = render_summary(selected, candidates, titled_registry)
+                        if summary:
+                            return summary, analyst_prompt, AgentStatus.SUCCESS, [], "grounded_summary"
+                        summary_warnings.append("The summary selection could not be verified.")
+                else:
+                    summary_warnings.append("No complete report statement was eligible for a summary.")
+
             future = executor.submit(self._select_evidence, prompt, min(max_new_tokens or 32, 32))
-            selection = str(future.result(timeout=self.generation_timeout)).strip()
+            selection = str(future.result(timeout=max(0, deadline - perf_counter()))).strip()
             if selection == "NONE":
                 return ("The retrieved excerpts do not directly answer this question.",
-                        prompt, AgentStatus.PARTIAL, ["Qwen found insufficient evidence."], "insufficient_evidence")
+                        prompt, AgentStatus.PARTIAL, summary_warnings + ["Qwen found insufficient evidence."], "insufficient_evidence")
             if re.fullmatch(r"\[S[1-9]\d*\](?:\s*,?\s*\[S[1-9]\d*\]){0,2}", selection):
                 labels = list(dict.fromkeys(re.findall(r"\[S\d+\]", selection)))
                 if all(label in registry for label in labels):
                     evidence = "\n\n".join(f"{label} {registry[label]}" for label in labels)
-                    return evidence, prompt, AgentStatus.SUCCESS, [], "qwen_selected_evidence"
+                    return evidence, prompt, AgentStatus.SUCCESS, summary_warnings, "qwen_selected_evidence"
             warning = "Qwen returned an invalid evidence selection."
         except GenerationBusy:
             warning = "The generator is still working on another request."
@@ -113,9 +134,9 @@ class CTIAgentOrchestrator:
 
         excerpts = "\n\n".join(f"{label} {text}" for label, text in list(registry.items())[:3])
         return (f"{warning} Retrieved excerpts for review:\n\n{excerpts}", prompt,
-                AgentStatus.PARTIAL, [warning], "evidence_fallback")
+                AgentStatus.PARTIAL, summary_warnings + [warning], "evidence_fallback")
 
-    def run(self, query: str, *, top_k: int, max_new_tokens: int | None = None) -> dict[str, Any]:
+    def run(self, query: str, *, top_k: int, max_new_tokens: int | None = None, response_mode: str = "extractive") -> dict[str, Any]:
         started = perf_counter()
         planner_execution = self.planner.run(query)
         plan = planner_execution.artifacts["plan"]
@@ -169,7 +190,7 @@ class CTIAgentOrchestrator:
             executor.shutdown(wait=False, cancel_futures=True)
 
         response_started = perf_counter()
-        answer, prompt, response_status, response_warnings, answer_mode = self._response(query, results, max_new_tokens)
+        answer, prompt, response_status, response_warnings, answer_mode = self._response(query, results, max_new_tokens, response_mode)
         record("evidence_response", AgentResult(agent_name="evidence_response", status=response_status,
             input_summary={"retrieved_chunks": len(docs)}, output_data={"answer": answer},
             source_record_ids=results.get("retrieval", AgentResult(agent_name="retrieval", status=AgentStatus.PARTIAL)).source_record_ids,

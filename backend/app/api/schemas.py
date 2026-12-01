@@ -7,7 +7,11 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
+ResponseMode = Literal["extractive", "grounded_summary"]
+
+
 class QueryRequest(BaseModel):
+    response_mode: ResponseMode = "extractive"
     query: str = Field(min_length=1, max_length=4000, description="Natural-language CTI query")
 
     @field_validator("query")
@@ -33,6 +37,7 @@ class SourceDocument(BaseModel):
     malware_families: Any = None
     industries: Any = None
     threat_actors: list[dict[str, Any]] = Field(default_factory=list)
+    campaigns: list[str] = Field(default_factory=list)
     vulnerabilities: list[str] = Field(default_factory=list)
     attack_ids: Any = None
     attack_techniques: list[dict[str, Any]] = Field(default_factory=list)
@@ -46,7 +51,7 @@ class QueryResponse(BaseModel):
 
     query: str
     answer: str
-    answer_mode: Literal["qwen_selected_evidence", "evidence_fallback", "insufficient_evidence"] | None = None
+    answer_mode: Literal["grounded_summary", "qwen_selected_evidence", "evidence_fallback", "insufficient_evidence"] | None = None
     sources: list[SourceDocument]
     geographic_findings: dict[str, Any] = Field(default_factory=dict)
     threat_correlations: list[dict[str, Any]] = Field(default_factory=list)

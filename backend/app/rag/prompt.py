@@ -1,6 +1,10 @@
 from langchain_core.documents import Document
 
 
+class PromptBudgetExceeded(ValueError):
+    """The complete prompt cannot fit within the configured input budget."""
+
+
 class CTIPromptBuilder:
     """
     Builds prompts for the Cyber Threat Intelligence

@@ -37,7 +37,7 @@ class CTIRAGPipeline:
         )
 
     def query(self, user_query: str, top_k: int | None = None,
-              max_new_tokens: int | None = None) -> dict[str, Any]:
+              max_new_tokens: int | None = None, *, response_mode: str = "extractive") -> dict[str, Any]:
         if not user_query or not user_query.strip():
             raise ValueError("User query cannot be empty.")
         # Preserve direct component wiring used by existing integrations/tests
@@ -48,4 +48,4 @@ class CTIRAGPipeline:
             answer = self.generator.generate(prompt=prompt, max_new_tokens=max_new_tokens)
             return {"query": user_query, "answer": answer, "retrieved_documents": docs, "prompt": prompt}
         return self.orchestrator.run(user_query, top_k=top_k if top_k is not None else self.top_k,
-                                     max_new_tokens=max_new_tokens)
+                                     max_new_tokens=max_new_tokens, response_mode=response_mode)

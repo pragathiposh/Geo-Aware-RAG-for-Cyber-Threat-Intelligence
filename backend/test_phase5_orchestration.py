@@ -1,5 +1,6 @@
 """Model-free tests for Phase 5 orchestration contracts and failure paths."""
 
+import pytest
 from langchain_core.documents import Document
 
 from app.agents.models import AgentExecution, AgentExecutionPlan, AgentResult, AgentStatus
@@ -180,7 +181,11 @@ def test_planner_runs_correlation_for_plural_relationship_questions():
     assert "correlation" in result["agent_results"]
 
 
-def test_timed_out_generation_does_not_overlap_or_block_a_later_retry():
+@pytest.mark.parametrize(("mode", "selection", "expected"), [
+    ("extractive", "[S1]", "qwen_selected_evidence"),
+    ("grounded_summary", "E1", "grounded_summary"),
+])
+def test_timed_out_generation_does_not_overlap_or_block_a_later_retry(mode, selection, expected):
     from threading import Event
     from time import monotonic, sleep
 
@@ -193,16 +198,16 @@ def test_timed_out_generation_does_not_overlap_or_block_a_later_retry():
             if len(calls) == 1:
                 started.set()
                 release.wait(timeout=2)
-            return "[S1]"
+            return selection
 
-    orchestrator = make_orchestrator(generator=BlockingOnce())
+    orchestrator = make_orchestrator(FakeRetriever([(make_doc(text="The report describes ransomware activity."), .8)]), BlockingOnce())
     orchestrator.generation_timeout = 0.1
     try:
-        first = orchestrator.run("Summarize report", top_k=5)
+        first = orchestrator.run("Summarize report", top_k=5, response_mode=mode)
         assert started.is_set()
         assert first["answer_mode"] == "evidence_fallback"
         assert "timed out" in first["answer"]
-        busy = orchestrator.run("Summarize report", top_k=5)
+        busy = orchestrator.run("Summarize report", top_k=5, response_mode=mode)
         assert busy["answer_mode"] == "evidence_fallback"
         assert "still working" in busy["answer"]
         assert len(calls) == 1
@@ -212,6 +217,79 @@ def test_timed_out_generation_does_not_overlap_or_block_a_later_retry():
     deadline = monotonic() + 2
     while orchestrator._generation_lock.locked() and monotonic() < deadline:
         sleep(0.005)
-    recovered = orchestrator.run("Summarize report", top_k=5)
-    assert recovered["answer_mode"] == "qwen_selected_evidence"
+    recovered = orchestrator.run("Summarize report", top_k=5, response_mode=mode)
+    assert recovered["answer_mode"] == expected
     assert len(calls) == 2
+
+
+def test_grounded_summary_keeps_conflicting_accounts_attributed():
+    first = "The report identified three affected organizations."
+    second = "The report identified only one affected organization."
+    retriever = FakeRetriever([(make_doc(text=first), .8), (make_doc("pulse-2", "chunk-2", second), .7)])
+    result = make_orchestrator(retriever, FakeGenerator("E1, E2")).run(
+        "How many organizations were affected?", top_k=5, response_mode="grounded_summary",
+    )
+    assert result["answer_mode"] == "grounded_summary"
+    assert f"[S1] Report states: “{first}”" in result["answer"]
+    assert f"[S2] Report states: “{second}”" in result["answer"]
+
+
+def test_grounded_summary_rejects_prose_unknown_ids_and_oversized_prompt():
+    from app.rag.prompt import PromptBudgetExceeded
+
+    class BadSummary:
+        def __init__(self, selection):
+            self.selection = selection
+            self.calls = 0
+
+        def generate(self, prompt, max_new_tokens=None):
+            self.calls += 1
+            if self.calls == 1:
+                if self.selection is None:
+                    raise PromptBudgetExceeded
+                return self.selection
+            return "[S1]"
+
+    retriever = FakeRetriever([(make_doc(text="The report identified three affected organizations."), .8)])
+    for selection in ("There were eight victims [S1].", "E1, E99", "NONE", None):
+        generator = BadSummary(selection)
+        result = make_orchestrator(retriever, generator).run(
+            "Summarize report", top_k=5, response_mode="grounded_summary",
+        )
+        assert generator.calls == 2
+        assert result["answer_mode"] == "qwen_selected_evidence"
+        assert result["warnings"] and "eight victims" not in result["answer"]
+
+
+def test_grounded_summary_does_not_offer_actor_origin_as_a_target():
+    origin = "The actor is reportedly based in India."
+    target = "The report describes organizations targeted in India."
+    records = [(make_doc("origin", "c1", origin, geographic_evidence=[
+        {"role": "claimed_actor_origin", "country": "India", "status": "supported", "evidence_text": origin},
+    ]), .9), (make_doc("target", "c2", target, geographic_evidence=[
+        {"role": "target_location", "country": "India", "status": "supported", "evidence_text": target},
+    ]), .8)]
+    result = make_orchestrator(FakeRetriever(records), FakeGenerator("E1")).run(
+        "Who was targeted in India?", top_k=5, response_mode="grounded_summary",
+    )
+    assert result["answer_mode"] == "grounded_summary"
+    assert "[S2]" in result["answer"] and origin not in result["prompt"]
+
+
+def test_grounded_summary_skips_model_when_no_evidence():
+    result = make_orchestrator(FakeRetriever(), FakeGenerator("E1")).run(
+        "Summarize report", top_k=5, response_mode="grounded_summary",
+    )
+    assert result["answer_mode"] == "insufficient_evidence"
+    assert not result["prompt"]
+
+
+def test_summary_claim_must_match_the_exact_cited_excerpt():
+    from app.rag.grounded_summary import render_summary
+
+    registry = {
+        "[S1]": {"excerpt": "The report describes a target in India."},
+        "[S2]": {"excerpt": "The report describes a target in China."},
+    }
+    assert render_summary("E1", {"E1": ("[S1]", registry["[S2]"]["excerpt"])}, registry) is None
+    assert render_summary("E1", {"E1": ("[S9]", registry["[S1]"]["excerpt"])}, registry) is None

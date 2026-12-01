@@ -230,8 +230,8 @@ class ThreatCorrelationEngine:
                 for key in sorted(latt.keys() & ratt.keys()):
                     add("shared_attack_technique", "attack_technique", key, "shared_attack_technique_supporting_only", key, key, str(_get(latt[key], "enrichment_status", "status")), str(_get(ratt[key], "enrichment_status", "status")))
 
-                lcampaign = self._campaigns(left)
-                rcampaign = self._campaigns(right)
+                lcampaign = self.reported_campaigns(left)
+                rcampaign = self.reported_campaigns(right)
                 for key in sorted(lcampaign.keys() & rcampaign.keys()):
                     add("shared_campaign", "campaign", key, "shared_exact_reported_campaign", lcampaign[key], rcampaign[key], "raw source campaign field", "raw source campaign field")
 
@@ -276,7 +276,7 @@ class ThreatCorrelationEngine:
         return output
 
     @staticmethod
-    def _campaigns(record: dict[str, Any]) -> dict[str, str]:
+    def reported_campaigns(record: dict[str, Any]) -> dict[str, str]:
         raw = record.get("raw_metadata") or {}
         result = {}
         for key in ("campaign", "campaign_name", "campaign_names", "campaign_id", "campaign_ids"):

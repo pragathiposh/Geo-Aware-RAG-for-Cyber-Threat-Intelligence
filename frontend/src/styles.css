@@ -7,3 +7,5 @@
 #kev-result { flex-basis: 100%; margin: 0; }
 #kev-result:empty { display: none; }
 .source-citation { color: var(--mint); }
+
+#response-mode { color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 7px; margin-left: 8px; }

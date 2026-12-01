@@ -39,7 +39,12 @@
           <label for="query-input">INTELLIGENCE QUERY</label>
           <textarea id="query-input" maxlength="4000" rows="2" placeholder="e.g. What evidence links LockBit activity to healthcare targets in India?" required></textarea>
           <div class="query-footer">
-            <span class="query-hint"><b>↳</b> Ask about malware, actors, ATT&amp;CK, geography, or risk context</span>
+            <label for="response-mode">Response mode
+              <select id="response-mode">
+                <option value="extractive">Extractive evidence</option>
+                <option value="grounded_summary">Grounded summary</option>
+              </select>
+            </label>
             <button id="submit-button" type="submit"><span class="button-label">ANALYZE QUERY</span><span aria-hidden="true">↗</span></button>
           </div>
           <div id="request-state" class="request-state" role="status" aria-live="polite"></div>
