@@ -1,5 +1,7 @@
 """Tests for automatic CVE-based KEV ranking."""
 
+import pytest
+import requests
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -71,3 +73,32 @@ def test_missing_epss_handled(monkeypatch):
         json={"cve_id": "CVE-2024-3400"},
     )
     assert response.status_code == 404
+
+
+@pytest.mark.parametrize(("scenario", "expected"), [
+    ("not_found", 404), ("timeout", 504), ("http_error", 502), ("malformed", 502),
+])
+def test_nvd_collector_and_api_failure_mapping(monkeypatch, scenario, expected):
+    app = FastAPI()
+    app.include_router(kev_risk.router)
+    client = TestClient(app)
+
+    class Response:
+        status_code = 404 if scenario == "not_found" else 200
+
+        def raise_for_status(self):
+            if scenario == "http_error":
+                raise requests.HTTPError("Upstream error")
+
+        def json(self):
+            return {"vulnerabilities": None}
+
+    def get(session, url, *, params, timeout):
+        assert params == {"cveId": "CVE-2024-3400"}
+        assert timeout > 0
+        if scenario == "timeout":
+            raise requests.Timeout("Upstream timeout")
+        return Response()
+
+    monkeypatch.setattr(requests.Session, "get", get)
+    assert client.post("/api/risk/kev-90d/by-cve", json={"cve_id": "CVE-2024-3400"}).status_code == expected

@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import re
 
-from app.rag.filter_builder import CTIFilterBuilder
-from app.rag.query_parser import CTIQueryParser
 from app.agents.models import (
     AgentExecution,
     AgentExecutionPlan,
@@ -14,6 +12,9 @@ from app.agents.models import (
     PriorityContext,
     QueryIntents,
 )
+from app.rag.filter_builder import CTIFilterBuilder
+from app.rag.geo_role_ranker import GeoRoleRanker
+from app.rag.query_parser import CTIQueryParser
 
 
 class QueryUnderstandingAgent:
@@ -21,7 +22,7 @@ class QueryUnderstandingAgent:
 
     AGENT_ORDER = ["query_planning", "retrieval", "geographic", "correlation", "contextual_risk", "evidence_response"]
     GEO_TERMS = re.compile(r"\b(?:geograph(?:y|ic|ical)?|where|country|countries|region|regions|located|location|victim(?:s)? in|target(?:ed|ing)? in|incident(?:s)? in|affected in)\b", re.I)
-    CORRELATION_TERMS = re.compile(r"\b(?:related|relationship|correlat(?:e|ed|ion)|linked|connection|common campaign|same actor|associated with|overlap(?:ping)?)\b", re.I)
+    CORRELATION_TERMS = re.compile(r"\b(?:related|relationships?|correlat(?:e|ed|ions?)|links?|linked|connections?|common campaigns?|same actor|associated with|overlap(?:ping)?)\b", re.I)
     RISK_TERMS = re.compile(r"\b(?:risk|priorit(?:y|ize|ise|ization|isation)|urgent|assess(?:ment)? risk|contextual priority)\b", re.I)
 
     def __init__(self, parser: CTIQueryParser | None = None):
@@ -29,7 +30,9 @@ class QueryUnderstandingAgent:
 
     def run(self, query: str) -> AgentExecution:
         parsed = self.parser.parse(query)
-        geographic = bool(parsed.get("country") or parsed.get("region") or self.GEO_TERMS.search(query))
+        geographic = bool(parsed.get("country") or parsed.get("region") or self.GEO_TERMS.search(query)
+                          or (GeoRoleRanker.infer_intent(query) in {"actor", "infrastructure"}
+                              and re.search(r"\b(?:from|origin|located|based|hosted|where)\b", query, re.I)))
         correlation = bool(self.CORRELATION_TERMS.search(query))
         contextual_risk = bool(self.RISK_TERMS.search(query))
         intents = QueryIntents(geographic=geographic, correlation=correlation, contextual_risk=contextual_risk)

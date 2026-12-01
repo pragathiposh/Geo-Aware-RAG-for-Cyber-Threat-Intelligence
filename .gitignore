@@ -10,3 +10,6 @@ build
 .DS_Store
 backend/data/vector_store_phase1/
 backend/data/mitre/
+
+/.local/georag-deps/
+/.local/georag-indexes/

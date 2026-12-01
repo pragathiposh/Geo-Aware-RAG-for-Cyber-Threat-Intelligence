@@ -9,7 +9,9 @@ from typing import Any
 from app.agents.models import AgentExecution, AgentEvidenceReference, AgentInput, AgentResult, AgentStatus
 from app.geo.geo_analysis import aggregate_geography, supported_location_evidence
 from app.rag.document_identity import get_chunk_id, get_source_record_id
+from app.rag.geo_role_ranker import GeoRoleRanker
 from app.threat_analysis.analysis_engine import ThreatAnalysisEngine
+from app.threat_analysis.cti_mapper import cve_mentions
 
 
 def _canonical_records(documents: list[Any]) -> list[dict[str, Any]]:
@@ -30,6 +32,9 @@ def _canonical_records(documents: list[Any]) -> list[dict[str, Any]]:
             # Keep metadata-backed evidence available to the Phase 3 helpers.
             records[record_id]["geographic_evidence"] = value.get("geographic_evidence", metadata.get("geographic_evidence", []))
             records[record_id]["geography"] = value.get("geography", {})
+            records[record_id]["vulnerabilities"] = value.get("vulnerabilities") or cve_mentions(
+                value.get("title") or metadata.get("title") or "", value.get("description") or doc.page_content,
+            )
             records[record_id]["tags"] = value.get("tags", metadata.get("canonical_tags", metadata.get("tags", [])))
             records[record_id]["countries"] = metadata.get("countries", value.get("countries", []))
     return list(records.values())
@@ -75,15 +80,18 @@ class GeographicIntelligenceAgent:
         docs = agent_input.retrieved_documents
         country = agent_input.plan.parsed_entities.get("country")
         region = agent_input.plan.parsed_entities.get("region")
-        claims = supported_location_evidence(docs, country=country, region=region)
+        intent = GeoRoleRanker.infer_intent(agent_input.query)
+        roles = GeoRoleRanker.roles_for_query(agent_input.query, intent) if intent else None
+        claims = supported_location_evidence(docs, country=country, region=region, roles=roles)
         aggregate = aggregate_geography(docs, group_by="region" if region else "country")
         result = AgentResult(
             agent_name="geographic", status=AgentStatus.SUCCESS if claims else AgentStatus.PARTIAL,
             input_summary={"country": country, "region": region},
             output_data={"supported_location_evidence": claims, "aggregation": aggregate,
+                         "requested_roles": sorted(roles) if roles else [],
                          "source_associated_countries_are_not_incident_locations": True},
             source_record_ids=list(dict.fromkeys(str(c.get("source_record_id", "")) for c in claims if c.get("source_record_id"))),
-            missing_information=[] if claims else ["No supported incident, target, or victim location evidence was found in retrieved records."],
+            missing_information=[] if claims else ["No supported evidence for the requested geographic roles was found in retrieved records."],
             warnings=["General mentions, claimed actor origins, and infrastructure locations are excluded from incident/target/victim counts."],
             execution_duration_ms=(perf_counter() - started) * 1000,
         )

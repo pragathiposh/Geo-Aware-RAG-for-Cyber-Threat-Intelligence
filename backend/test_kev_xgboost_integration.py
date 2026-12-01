@@ -8,21 +8,16 @@ from app.risk.xgboost_model import KEVXGBoostPredictor
 from app.services.risk_service import KEVRiskService
 
 
+MODEL_PATH = Path(__file__).resolve().parent / "models/kev_xgboost_exploratory.json"
+
+
 def test_missing_model_raises():
     with pytest.raises(FileNotFoundError):
         KEVXGBoostPredictor("/nonexistent/kev-model.json")
 
 
 def test_model_rejects_invalid_features():
-    model_paths = sorted(
-        Path("data/ml_experiments").glob(
-            "kev90d_exploratory_*/xgboost_model.json"
-        )
-    )
-    if not model_paths:
-        pytest.skip("No locally trained model available")
-
-    predictor = KEVXGBoostPredictor(model_paths[-1])
+    predictor = KEVXGBoostPredictor(MODEL_PATH)
 
     with pytest.raises(ValueError):
         predictor.predict_probability(-0.1, 0.5, 365)
@@ -35,15 +30,7 @@ def test_model_rejects_invalid_features():
 
 
 def test_service_inference():
-    model_paths = sorted(
-        Path("data/ml_experiments").glob(
-            "kev90d_exploratory_*/xgboost_model.json"
-        )
-    )
-    if not model_paths:
-        pytest.skip("No locally trained model available")
-
-    service = KEVRiskService(model_paths[-1])
+    service = KEVRiskService(MODEL_PATH)
     result = service.predict(
         epss=0.5,
         percentile=0.9,

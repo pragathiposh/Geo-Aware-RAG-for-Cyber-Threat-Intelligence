@@ -1,14 +1,21 @@
 """Exploratory XGBoost API for 90-day CISA KEV listing."""
 
+import logging
+import re
+from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 
+import requests
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from app.collectors.epss_collector import fetch_epss
+from app.collectors.nvd import NVDCollector
 from app.services.risk_service import KEVRiskService
 
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/risk", tags=["Risk Prediction"])
 
 
@@ -41,16 +48,8 @@ def predict_kev_risk(request: KEVRiskRequest):
             age_days=request.age_days,
         )
     except FileNotFoundError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-
-
-# Automatic CVE feature extraction
-import re
-from datetime import datetime, timezone
-
-import requests
-from app.collectors.epss_collector import fetch_epss
-from app.collectors.nvd import NVDCollector
+        logger.exception("KEV model artifact unavailable")
+        raise HTTPException(status_code=503, detail="KEV model unavailable") from exc
 
 
 class KEVCVERequest(BaseModel):
@@ -68,48 +67,29 @@ def predict_kev_risk_by_cve(request: KEVCVERequest):
         )
 
     try:
-        epss_records = fetch_epss([cve_id])
-        nvd_records = NVDCollector().fetch_by_cve(cve_id)
-    except requests.RequestException as exc:
-        raise HTTPException(
-            status_code=502,
-            detail="External vulnerability data service unavailable",
-        ) from exc
-
-    epss_record = next(
-        (
-            item for item in epss_records
-            if item.get("cve", "").upper() == cve_id
-        ),
-        None,
-    )
-
-    nvd_record = next(
-        (
-            item.get("cve", {})
-            for item in nvd_records
-            if item.get("cve", {}).get("id", "").upper() == cve_id
-        ),
-        None,
-    )
-
-    if nvd_record is None:
-        raise HTTPException(
-            status_code=404,
-            detail="CVE not found in NVD",
+        collector = NVDCollector()
+        with collector.session:
+            nvd_records = collector.fetch_by_cve(cve_id)
+        nvd_record = next(
+            (item["cve"] for item in nvd_records if item["cve"]["id"].upper() == cve_id),
+            None,
         )
-
-    if epss_record is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Historical or current EPSS score unavailable for CVE",
+        if nvd_record is None:
+            raise HTTPException(status_code=404, detail="CVE not found in NVD")
+        if str(nvd_record.get("vulnStatus", "")).lower() == "rejected":
+            raise HTTPException(status_code=422, detail="NVD marks this CVE as rejected")
+        epss_record = next(
+            (item for item in fetch_epss([cve_id]) if item["cve"].upper() == cve_id),
+            None,
         )
-
-    if str(nvd_record.get("vulnStatus", "")).lower() == "rejected":
-        raise HTTPException(
-            status_code=422,
-            detail="NVD marks this CVE as rejected",
-        )
+        if epss_record is None:
+            raise HTTPException(status_code=404, detail="EPSS score unavailable for CVE")
+    except requests.Timeout as exc:
+        logger.warning("Vulnerability data lookup timed out for %s", cve_id, exc_info=True)
+        raise HTTPException(status_code=504, detail="Vulnerability data service timed out") from exc
+    except (requests.RequestException, AttributeError, KeyError, TypeError, ValueError) as exc:
+        logger.warning("Vulnerability data lookup failed for %s", cve_id, exc_info=True)
+        raise HTTPException(status_code=502, detail="External vulnerability data service unavailable") from exc
 
     try:
         published = datetime.fromisoformat(
@@ -135,8 +115,10 @@ def predict_kev_risk_by_cve(request: KEVCVERequest):
         )
 
     except FileNotFoundError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-    except (ValueError, KeyError, TypeError) as exc:
+        logger.exception("KEV model artifact unavailable")
+        raise HTTPException(status_code=503, detail="KEV model unavailable") from exc
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        logger.warning("Invalid vulnerability features for %s", cve_id, exc_info=True)
         raise HTTPException(
             status_code=502,
             detail="Invalid vulnerability feature data",
