@@ -168,3 +168,16 @@ def test_query_openapi_response_model_and_cors_are_configured():
     assert response_schema["$ref"].endswith("QueryResponse")
     cors = next(middleware for middleware in main.app.user_middleware if middleware.cls.__name__ == "CORSMiddleware")
     assert "http://localhost:5173" in cors.kwargs["allow_origins"]
+
+
+def test_missing_index_is_retryable_without_loading_models(tmp_path, monkeypatch):
+    index_path = tmp_path / "missing-index"
+    monkeypatch.setenv("GEORAG_VECTOR_STORE_PATH", str(index_path))
+    with pytest.raises(HTTPException) as error:
+        main.query_cti(QueryRequest(query="Summarize the report"))
+    assert error.value.status_code == 503
+    assert error.value.detail["error"]["code"] == "vector_store_unavailable"
+    assert str(index_path) not in str(error.value.detail)
+    assert not main.app.state.pipeline_init_failed
+    main.app.state.pipeline_factory = FakePipeline
+    assert main.query_cti(QueryRequest(query="Retry")).sources

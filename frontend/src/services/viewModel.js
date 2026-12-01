@@ -20,6 +20,7 @@ export function buildDashboardView(response) {
   return {
     query: response?.query ?? "",
     answer: response?.answer ?? "The API did not return an answer.",
+    answerMode: response?.answer_mode,
     partial: Boolean(response?.partial),
     geographic: {
       evidence: geoEvidence,
@@ -35,6 +36,8 @@ export function buildDashboardView(response) {
       attack_techniques: list(source.attack_techniques),
       malware_families: list(source.malware_families),
       industries: list(source.industries),
+      threat_actors: list(source.threat_actors),
+      vulnerabilities: list(source.vulnerabilities),
       countries: list(source.country_associations ?? source.countries),
       geographic_evidence: list(source.geographic_evidence),
     })),

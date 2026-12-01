@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 from typing import Any
 
@@ -8,6 +9,12 @@ from app.threat_analysis.cti_schema import (
     CTIRecord,
     CTITarget,
 )
+
+
+def cve_mentions(*texts: str) -> list[str]:
+    """Extract literal CVE references from source text."""
+    return sorted({match.upper() for text in texts
+                   for match in re.findall(r"\bCVE-[0-9]{4}-[0-9]{4,}\b", text, re.I)})
 
 
 class CTIRecordMapper:
@@ -132,6 +139,7 @@ class CTIRecordMapper:
             tags=tags,
             malware=malware,
             attack_techniques=attack_techniques,
+            vulnerabilities=cve_mentions(title, description),
             geography=geography,
             targets=targets,
             raw_metadata=raw_metadata,

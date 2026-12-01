@@ -1,6 +1,7 @@
 "# Geo-Aware-RAG-for-Cyber-Threat-Intelligence"
 
 ## Development status — 2026-11-22
+For the tested WSL2 startup workflow, see [Local launch](docs/local-launch.md).
 
 ## New laptop setup: MITRE dataset and Phase 1 index
 

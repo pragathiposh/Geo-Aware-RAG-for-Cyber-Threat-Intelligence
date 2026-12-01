@@ -29,8 +29,10 @@ def _canonical(metadata: dict[str, Any]) -> dict[str, Any]:
     return raw if isinstance(raw, dict) else {}
 
 
-def supported_location_evidence(records: Iterable[Any], *, country: str | None = None, region: str | None = None) -> list[dict[str, Any]]:
-    """Return explicit, supported incident/target/victim evidence only."""
+def supported_location_evidence(records: Iterable[Any], *, country: str | None = None, region: str | None = None,
+                                roles: set[str] | None = None) -> list[dict[str, Any]]:
+    """Return supported evidence for the requested roles."""
+    roles = SUPPORTED_ANALYSIS_ROLES if roles is None else roles
     evidence = []
     normalized_country = GeoResolver.normalize_country(country) if country else None
     normalized_region = GeoResolver.resolve_region(region)["region"] if region else None
@@ -41,7 +43,7 @@ def supported_location_evidence(records: Iterable[Any], *, country: str | None =
         for claim in canonical.get("geographic_evidence", metadata.get("geographic_evidence", [])) or []:
             role = claim.get("role")
             status = claim.get("status")
-            if role not in SUPPORTED_ANALYSIS_ROLES or status != Status.SUPPORTED.value:
+            if role not in roles or status != Status.SUPPORTED.value:
                 continue
             claim_country = GeoResolver.normalize_country(claim.get("country") or "")
             if country and (claim_country or (claim.get("country") or "").casefold()) != (normalized_country or country.casefold()):

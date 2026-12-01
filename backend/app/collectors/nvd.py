@@ -35,6 +35,17 @@ class NVDCollector(BaseCollector):
         if api_key:
             self.session.headers.update({"apiKey": api_key})
 
+    def fetch_by_cve(self, cve_id: str) -> list[dict[str, Any]]:
+        """Look up a single CVE using the NVD CVE API."""
+        response = self.session.get(NVD_API_URL, params={"cveId": cve_id}, timeout=15)
+        if response.status_code == 404:
+            return []
+        response.raise_for_status()
+        records = response.json().get("vulnerabilities")
+        if not isinstance(records, list):
+            raise ValueError("Invalid NVD vulnerability records")
+        return records
+
     def fetch(self) -> list[dict[str, Any]]:
         """Fetch CVE records from NVD, using pagination."""
 

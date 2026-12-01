@@ -77,4 +77,6 @@ class EPSSCollector(BaseCollector):
 
 def fetch_epss(cve_ids: list[str]) -> list[dict[str, Any]]:
     """Convenience function for retrieving EPSS scores."""
-    return EPSSCollector(cve_ids).fetch()
+    collector = EPSSCollector(cve_ids)
+    with collector.session:
+        return collector.fetch()

@@ -1,4 +1,4 @@
-import { queryCTI } from "./services/api.js";
+import { lookupKEV, queryCTI } from "./services/api.js";
 import { buildDashboardView } from "./services/viewModel.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -26,7 +26,7 @@ function renderGeography(model) {
   const evidence = model.geographic.evidence;
   const evidenceEntries = Object.entries(model.geographic.evidenceCounts);
   if (!evidence.length && !evidenceEntries.length) {
-    root.append(element("p", "empty-copy", "No supported incident, target, or victim location evidence was found in the retrieved reports."));
+    root.append(element("p", "empty-copy", "No supported evidence for the requested geographic roles was found."));
   } else {
     const wrap = element("div", "table-wrap");
     const table = element("table");
@@ -116,6 +116,7 @@ function renderSources(model) {
   if (!model.sources.length) { root.append(element("article", "panel empty-copy", "No source documents were retrieved for this query.")); return; }
   for (const source of model.sources) {
     const card = element("article", "source-card");
+    card.id = `source-${source.rank}`;
     const header = element("div", "source-header"); header.append(element("span", "source-rank", `S${source.rank}`));
     const title = element("div"); title.append(element("div", "source-title", source.title || "Untitled CTI report"));
     title.append(element("div", "source-id", `${source.source_record_id ?? "Unknown source"} · chunk ${source.chunk_id ?? "unknown"}`)); header.append(title);
@@ -128,7 +129,8 @@ function renderSources(model) {
       const name = technique.name ?? technique.technique_name;
       return [id, name].filter(Boolean).join(" — ");
     }), "meta-chip attack-chip"));
-    chips.append(...metadataValues(source.malware_families)); chips.append(...metadataValues(source.industries));
+    chips.append(...metadataValues(source.malware_families), ...metadataValues(source.industries));
+    chips.append(...metadataValues(source.threat_actors.map((actor) => actor.name)), ...metadataValues(source.vulnerabilities));
     if (chips.childNodes.length) card.append(chips);
     if (source.countries.length) {
       const countries = element("p", "source-geo", `Source-associated countries: ${source.countries.join(", ")} · not incident-location evidence`); card.append(countries);
@@ -155,7 +157,24 @@ function renderTrace(model) {
 
 function render(response) {
   const model = buildDashboardView(response);
-  $("#answer-text").textContent = model.answer;
+  const answer = $("#answer-text");
+  clear(answer);
+  const ranks = new Set(model.sources.map((source) => source.rank));
+  model.answer.split(/(^\[S[1-9]\d*\])(?= )/m).forEach((part, index) => {
+    const rank = index % 2 ? Number(part.slice(2, -1)) : null;
+    if (ranks.has(rank)) {
+      const link = element("a", "source-citation", part);
+      link.href = `#source-${rank}`;
+      answer.append(link);
+    } else {
+      answer.append(document.createTextNode(part));
+    }
+  });
+  $("#answer-mode").textContent = {
+    qwen_selected_evidence: "Evidence selected by Qwen",
+    evidence_fallback: "Evidence fallback",
+    insufficient_evidence: "Insufficient evidence",
+  }[model.answerMode] ?? "Intelligence response";
   const caveats = model.warnings;
   $("#answer-caveats").textContent = caveats.length ? `Evidence gaps: ${caveats.join(" · ")}` : "Interpret findings within the limits of the retrieved reports and their provenance.";
   $("#partial-badge").classList.toggle("hidden", !model.partial);
@@ -169,6 +188,7 @@ function render(response) {
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (button.disabled) return;
   const query = input.value.trim();
   if (!query) { requestState.textContent = "Enter a CTI question before submitting."; input.focus(); return; }
   button.disabled = true; button.querySelector(".button-label").textContent = "ANALYZING…";
@@ -187,3 +207,20 @@ form.addEventListener("submit", async (event) => {
 if (!globalThis.GEORAG_CONFIG?.apiBaseUrl) {
   requestState.textContent = "API address is not configured. Start the frontend with GEORAG_API_URL set; see frontend/README.md.";
 }
+
+$("#kev-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = $("#kev-button");
+  if (button.disabled) return;
+  const status = $("#kev-result");
+  button.disabled = true;
+  status.textContent = "Looking up NVD and EPSS data…";
+  try {
+    const prediction = await lookupKEV($("#kev-input").value);
+    status.textContent = `${prediction.cve_id}: ${prediction.kev_90d_ranking_score.toFixed(4)} · Exploratory, uncalibrated CISA KEV ranking score.`;
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});

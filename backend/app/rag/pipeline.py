@@ -20,7 +20,7 @@ class CTIRAGPipeline:
                  model_name: str = "Qwen/Qwen2.5-1.5B-Instruct", top_k: int = 5,
                  max_new_tokens: int = 300, *, retriever: Any | None = None,
                  generator: Any | None = None, prompt_builder: Any | None = None,
-                 specialist_timeout: float = 20.0) -> None:
+                 specialist_timeout: float = 20.0, generation_timeout: float = 120.0) -> None:
         self.top_k = top_k
         # A single hybrid retrieval service is shared by all orchestration paths.
         self.retriever = retriever or CTIHybridRetriever(vector_store_path=vector_store_path, fusion_strategy="weighted")
@@ -33,7 +33,7 @@ class CTIRAGPipeline:
             correlation_agent=ThreatCorrelationAgent(self.analysis_engine),
             risk_agent=ContextualRiskAgent(self.analysis_engine),
             prompt_builder=self.prompt_builder, generator=self.generator,
-            specialist_timeout=specialist_timeout,
+            specialist_timeout=specialist_timeout, generation_timeout=generation_timeout,
         )
 
     def query(self, user_query: str, top_k: int | None = None,

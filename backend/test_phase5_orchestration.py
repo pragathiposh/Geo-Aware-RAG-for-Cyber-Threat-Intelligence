@@ -26,7 +26,7 @@ class FakePrompt:
 
 
 class FakeGenerator:
-    def __init__(self, answer="Supported [S1]."):
+    def __init__(self, answer="[S1]"):
         self.answer = answer
 
     def generate(self, prompt, max_new_tokens=None):
@@ -155,5 +155,63 @@ def test_legacy_pipeline_manual_component_wiring_remains_supported():
     pipeline.prompt_builder = FakePrompt()
     pipeline.generator = FakeGenerator()
     result = pipeline.query("Question")
-    assert result["answer"] == "Supported [S1]."
+    assert result["answer"] == "[S1]"
     assert result["retrieved_documents"]
+
+
+def test_invalid_label_or_added_prose_cannot_be_presented_as_grounded():
+    for answer in ("[S1], [S99]", "Unsupported claim [S1]"):
+        result = make_orchestrator(generator=FakeGenerator(answer)).run("Summarize report", top_k=5)
+        assert result["answer_mode"] == "evidence_fallback"
+        assert "Unsupported claim" not in result["answer"]
+        assert "[S99]" not in result["answer"]
+
+
+def test_qwen_selection_renders_only_the_cited_excerpt():
+    documents = [(make_doc(text="First excerpt"), 0.9), (make_doc("pulse-2", "chunk-2", "Second excerpt"), 0.8)]
+    result = make_orchestrator(FakeRetriever(documents), FakeGenerator("[S2]")).run("Summarize report", top_k=5)
+    assert result["answer_mode"] == "qwen_selected_evidence"
+    assert result["answer"] == "[S2] Second excerpt"
+
+
+def test_planner_runs_correlation_for_plural_relationship_questions():
+    result = make_orchestrator().run("What relationships link these reports?", top_k=5)
+    assert result["plan"]["intents"]["correlation"] is True
+    assert "correlation" in result["agent_results"]
+
+
+def test_timed_out_generation_does_not_overlap_or_block_a_later_retry():
+    from threading import Event
+    from time import monotonic, sleep
+
+    started, release = Event(), Event()
+    calls = []
+
+    class BlockingOnce:
+        def generate(self, prompt, max_new_tokens=None):
+            calls.append(prompt)
+            if len(calls) == 1:
+                started.set()
+                release.wait(timeout=2)
+            return "[S1]"
+
+    orchestrator = make_orchestrator(generator=BlockingOnce())
+    orchestrator.generation_timeout = 0.1
+    try:
+        first = orchestrator.run("Summarize report", top_k=5)
+        assert started.is_set()
+        assert first["answer_mode"] == "evidence_fallback"
+        assert "timed out" in first["answer"]
+        busy = orchestrator.run("Summarize report", top_k=5)
+        assert busy["answer_mode"] == "evidence_fallback"
+        assert "still working" in busy["answer"]
+        assert len(calls) == 1
+    finally:
+        release.set()
+
+    deadline = monotonic() + 2
+    while orchestrator._generation_lock.locked() and monotonic() < deadline:
+        sleep(0.005)
+    recovered = orchestrator.run("Summarize report", top_k=5)
+    assert recovered["answer_mode"] == "qwen_selected_evidence"
+    assert len(calls) == 2

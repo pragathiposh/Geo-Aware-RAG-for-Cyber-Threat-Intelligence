@@ -45,6 +45,13 @@
           <div id="request-state" class="request-state" role="status" aria-live="polite"></div>
         </form>
 
+        <form id="kev-form" class="panel">
+          <label for="kev-input">Exploratory 90-day CISA KEV ranking</label>
+          <input id="kev-input" placeholder="CVE-2024-3400" maxlength="32" required />
+          <button id="kev-button" type="submit">Look up CVE</button>
+          <p id="kev-result" role="status" aria-live="polite"></p>
+        </form>
+
         <section id="empty-state" class="empty-state">
           <div class="empty-orbit"><span>⌁</span></div>
           <div><strong>Your intelligence brief starts here.</strong><p>Submit a query to retrieve source evidence and run only the analyses relevant to your question.</p></div>
@@ -53,11 +60,11 @@
 
         <section id="results" class="results hidden" aria-live="polite">
           <div class="section-heading response-heading"><div><span class="eyebrow">ANALYSIS BRIEF</span><h2>Intelligence response</h2></div><span id="partial-badge" class="result-badge hidden">PARTIAL RESULTS</span></div>
-          <article class="answer-card"><div class="card-kicker"><span class="pulse-icon">✳</span> AI-SUPPORTED SYNTHESIS</div><div id="answer-text" class="answer-text"></div><div id="answer-caveats" class="answer-caveats"></div></article>
+          <article class="answer-card"><div class="card-kicker"><span class="pulse-icon">✳</span> <span id="answer-mode">Intelligence response</span></div><div id="answer-text" class="answer-text"></div><div id="answer-caveats" class="answer-caveats"></div></article>
 
           <div class="section-heading" id="geography"><div><span class="eyebrow">EVIDENCE-BASED LOCATIONS</span><h2>Geographic intelligence</h2></div><span class="subtle-tag">NO INFERRED ORIGIN</span></div>
           <article class="panel geo-panel">
-            <div class="geo-intro"><div class="geo-glyph">◎</div><p>Only supported incident, target, and victim locations appear as findings. Countries listed by a source remain associations unless report evidence supports a role.</p></div>
+            <div class="geo-intro"><div class="geo-glyph">◎</div><p>The table shows supported evidence for the requested location roles. Counts cover incidents, targets, and victims.</p></div>
             <div id="geo-content"></div>
             <div class="map-note"><span>⌖</span><div><strong>Location precision</strong><p>No map markers are shown. Country evidence alone does not provide precise coordinates or a verified point location.</p></div></div>
           </article>

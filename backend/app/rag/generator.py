@@ -108,12 +108,13 @@ class CTIGenerator:
         # Tokenize prompt
         # --------------------------------------------------
 
-        inputs = self.tokenizer(
-            prompt,
-            return_tensors="pt",
-            truncation=True,
-            max_length=4096,
-        )
+        if self.tokenizer.chat_template:
+            prompt = self.tokenizer.apply_chat_template(
+                [{"role": "user", "content": prompt}], tokenize=False, add_generation_prompt=True,
+            )
+        inputs = self.tokenizer(prompt, return_tensors="pt", add_special_tokens=False)
+        if inputs["input_ids"].shape[1] > 4096:
+            raise ValueError("Prompt exceeds the input token budget")
 
         # --------------------------------------------------
         # Move tensors to selected device
@@ -145,14 +146,15 @@ class CTIGenerator:
         # Generate response
         # --------------------------------------------------
 
-        with torch.no_grad():
+        with torch.inference_mode():
 
             output = self.model.generate(
                 **inputs,
                 max_new_tokens=generation_limit,
-                do_sample=True,
-                temperature=0.2,
-                top_p=0.9,
+                do_sample=False,
+                temperature=None,
+                top_p=None,
+                top_k=None,
                 pad_token_id=pad_token_id,
             )
 

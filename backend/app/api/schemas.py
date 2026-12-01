@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -32,6 +32,8 @@ class SourceDocument(BaseModel):
     country_associations: Any = None
     malware_families: Any = None
     industries: Any = None
+    threat_actors: list[dict[str, Any]] = Field(default_factory=list)
+    vulnerabilities: list[str] = Field(default_factory=list)
     attack_ids: Any = None
     attack_techniques: list[dict[str, Any]] = Field(default_factory=list)
     excerpt: str = ""
@@ -44,6 +46,7 @@ class QueryResponse(BaseModel):
 
     query: str
     answer: str
+    answer_mode: Literal["qwen_selected_evidence", "evidence_fallback", "insufficient_evidence"] | None = None
     sources: list[SourceDocument]
     geographic_findings: dict[str, Any] = Field(default_factory=dict)
     threat_correlations: list[dict[str, Any]] = Field(default_factory=list)

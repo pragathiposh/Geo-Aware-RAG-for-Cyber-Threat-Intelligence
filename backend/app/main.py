@@ -10,6 +10,7 @@ import re
 import threading
 import time
 import uuid
+from pathlib import Path
 from typing import Any
 
 # Keep local CPU inference's default BLAS/OpenMP pools modest. Existing user
@@ -26,6 +27,7 @@ from fastapi.encoders import jsonable_encoder
 
 from app.api.schemas import HealthResponse, QueryRequest, QueryResponse, ReadinessResponse, SourceDocument
 from app.rag.document_identity import get_chunk_id, get_source_record_id
+from app.threat_analysis.cti_mapper import cve_mentions
 
 logger = logging.getLogger("georag.api")
 
@@ -56,16 +58,25 @@ pipeline: Any | None = None
 _pipeline_lock = threading.Lock()
 
 
+class VectorStoreUnavailable(Exception):
+    """The configured vector store is absent or incomplete."""
+
+
 def _new_pipeline():
+    index_path = Path(os.getenv("GEORAG_VECTOR_STORE_PATH", "data/vector_store_phase1"))
+    if not all((index_path / name).is_file() for name in
+               ("index.faiss", "documents.pkl", "store_metadata.json")):
+        raise VectorStoreUnavailable(f"Vector store is absent or incomplete: {index_path}")
     # Keep API health/readiness/import paths free of Torch/transformer loads.
     from app.rag.pipeline import CTIRAGPipeline
 
     return CTIRAGPipeline(
-        vector_store_path=os.getenv("GEORAG_VECTOR_STORE_PATH", "data/vector_store_phase1"),
+        vector_store_path=str(index_path),
         model_name=os.getenv("GEORAG_GENERATOR_MODEL", "Qwen/Qwen2.5-1.5B-Instruct"),
         top_k=int(os.getenv("GEORAG_TOP_K", "5")),
         max_new_tokens=int(os.getenv("GEORAG_MAX_NEW_TOKENS", "250")),
         specialist_timeout=float(os.getenv("GEORAG_AGENT_TIMEOUT_SECONDS", "20")),
+        generation_timeout=float(os.getenv("GEORAG_GENERATION_TIMEOUT_SECONDS", "120")),
     )
 
 
@@ -81,6 +92,8 @@ def _get_pipeline() -> Any:
                 raise RuntimeError("Pipeline initialization is unavailable until the service is restarted.")
             try:
                 existing = app.state.pipeline_factory() if hasattr(app.state, "pipeline_factory") else _new_pipeline()
+            except VectorStoreUnavailable:
+                raise
             except Exception as exc:
                 app.state.pipeline_error_type = type(exc).__name__
                 app.state.pipeline_init_failed = True
@@ -216,6 +229,10 @@ def _serialize_sources(result: dict[str, Any]) -> list[SourceDocument]:
             country_associations=jsonable_encoder(metadata.get("countries")),
             malware_families=jsonable_encoder(metadata.get("malware_families")),
             industries=jsonable_encoder(metadata.get("industries")),
+            threat_actors=_sanitize_public(jsonable_encoder(_as_list(canonical.get("threat_actors")))),
+            vulnerabilities=_as_list(canonical.get("vulnerabilities")) or cve_mentions(
+                str(metadata.get("title") or ""), canonical.get("description") or document.page_content,
+            ),
             attack_ids=jsonable_encoder(metadata.get("attack_ids") or canonical.get("attack_techniques", [])),
             attack_techniques=jsonable_encoder(_as_list(techniques)),
             excerpt=_sanitize_public((getattr(document, "page_content", "") or "")[:1600]),
@@ -239,6 +256,7 @@ def query_cti(request: QueryRequest) -> QueryResponse:
         return QueryResponse(
             query=request.query,
             answer=_sanitize_public(str(result.get("answer", ""))),
+            answer_mode=result.get("answer_mode"),
             sources=_serialize_sources(result),
             geographic_findings=_sanitize_public(jsonable_encoder(geo_data)),
             threat_correlations=_sanitize_public(jsonable_encoder(correlation_data.get("correlations", []))),
@@ -250,6 +268,13 @@ def query_cti(request: QueryRequest) -> QueryResponse:
             missing_evidence=list(dict.fromkeys(missing)),
             partial=bool(trace.get("partial_execution", False)),
         )
+    except VectorStoreUnavailable as exc:
+        logger.warning("%s", exc)
+        raise HTTPException(status_code=503, detail={"error": {
+            "code": "vector_store_unavailable",
+            "message": "The configured vector index is missing or incomplete. Build or select an index, then retry.",
+            "request_id": request_id,
+        }}) from None
     except Exception as exc:
         logger.exception("Query failed request_id=%s error_type=%s", request_id, type(exc).__name__)
         raise HTTPException(status_code=500, detail={
