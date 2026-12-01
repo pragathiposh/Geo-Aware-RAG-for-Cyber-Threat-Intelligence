@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import torch
 from langchain_core.documents import Document
 from sentence_transformers import CrossEncoder
 
@@ -30,7 +31,8 @@ class CTIReranker:
             raise ValueError("max_length must be at least 16 tokens.")
         self.model_name = model_name
         self.max_length = max_length
-        self.model = CrossEncoder(model_name, max_length=max_length)
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        self.model = CrossEncoder(model_name, max_length=max_length, device=device)
 
     @staticmethod
     def _metadata_header(document: Document) -> str:

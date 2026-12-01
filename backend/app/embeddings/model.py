@@ -1,3 +1,4 @@
+import torch
 from sentence_transformers import SentenceTransformer
 
 
@@ -14,9 +15,10 @@ class EmbeddingModel:
 
         print(f"Loading embedding model: {model_name}")
 
-        self.model = SentenceTransformer(model_name)
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        self.model = SentenceTransformer(model_name, device=device)
 
-        print("Embedding model loaded successfully.")
+        print(f"Embedding model loaded successfully on device: {self.model.device}")
 
     def encode(
         self,

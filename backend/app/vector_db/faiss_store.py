@@ -1,10 +1,15 @@
 from pathlib import Path
 import json
+import logging
 import pickle
+from threading import Lock
 
 import faiss
 import numpy as np
 from langchain_core.documents import Document
+
+
+logger = logging.getLogger(__name__)
 
 
 class FAISSVectorStore:
@@ -21,6 +26,8 @@ class FAISSVectorStore:
     Inner Product similarity approximates cosine similarity.
     """
 
+    MAX_GPU_SEARCH_K = 1024
+
     def __init__(self, dimension: int = 384):
         """
         Initialize an empty FAISS vector store.
@@ -34,9 +41,30 @@ class FAISSVectorStore:
         # IndexFlatIP performs exact inner-product similarity search.
         # Since vectors are normalized, this corresponds to cosine similarity.
         self.index: faiss.Index = faiss.IndexFlatIP(dimension)
+        self._gpu_index = None
+        self._gpu_resources = None
+        self._gpu_lock = Lock()
 
         # Documents are kept in the same order as vectors in the FAISS index.
         self.documents: list[Document] = []
+
+    def enable_gpu_search(self) -> None:
+        """Clone the loaded index for CUDA search when the FAISS build supports it."""
+        resources_type = getattr(faiss, "StandardGpuResources", None)
+        if resources_type is None or faiss.get_num_gpus() == 0:
+            return
+
+        try:
+            resources = resources_type()
+            resources.setTempMemory(32 * 1024**2)
+            self._gpu_index = faiss.index_cpu_to_gpu(resources, 0, self.index)
+            self._gpu_resources = resources
+        except RuntimeError:
+            logger.warning("GPU FAISS initialization failed. Using CPU search.", exc_info=True)
+
+    @property
+    def search_device(self) -> str:
+        return "cuda:0" if self._gpu_index is not None else "cpu"
 
     # ---------------------------------------------------------
     # ADD DOCUMENTS
@@ -94,10 +122,12 @@ class FAISSVectorStore:
         faiss.normalize_L2(vectors)
 
         # Add vectors to FAISS.
-        self.index.add(vectors)
-
-        # Keep documents aligned with FAISS vector positions.
-        self.documents.extend(documents)
+        with self._gpu_lock:
+            self.index.add(vectors)
+            # A loaded GPU copy no longer reflects the updated CPU index.
+            self._gpu_index = None
+            self._gpu_resources = None
+            self.documents.extend(documents)
 
     # ---------------------------------------------------------
     # SEARCH
@@ -107,6 +137,8 @@ class FAISSVectorStore:
         self,
         query_embedding: list[float],
         top_k: int = 5,
+        *,
+        subset: list[int] | None = None,
     ) -> list[tuple[Document, float]]:
         """
         Search the FAISS index using a query embedding.
@@ -114,6 +146,7 @@ class FAISSVectorStore:
         Args:
             query_embedding: Embedding vector of the user query.
             top_k: Number of results to return.
+            subset: Optional row positions eligible for exact cosine search.
 
         Returns:
             List of tuples containing:
@@ -140,16 +173,27 @@ class FAISSVectorStore:
         # Normalize query vector for cosine similarity.
         faiss.normalize_L2(query_vector)
 
+        if subset is not None:
+            if not subset:
+                return []
+            rows = np.asarray(subset, dtype=np.int64)
+            scores = self.index.reconstruct_batch(rows) @ query_vector[0]
+            order = np.argsort(-scores, kind="stable")[:top_k]
+            return [(self.documents[rows[i]], float(scores[i])) for i in order]
+
         # Avoid requesting more results than vectors available.
         actual_k = min(
             top_k,
             self.index.ntotal,
         )
 
-        scores, indices = self.index.search(
-            query_vector,
-            actual_k,
-        )
+        # GPU resources require serialized access across concurrent requests.
+        if self._gpu_index is not None and actual_k <= self.MAX_GPU_SEARCH_K:
+            with self._gpu_lock:
+                search_index = self._gpu_index or self.index
+                scores, indices = search_index.search(query_vector, actual_k)
+        else:
+            scores, indices = self.index.search(query_vector, actual_k)
 
         results: list[tuple[Document, float]] = []
 

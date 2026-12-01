@@ -5,7 +5,11 @@ import pandas as pd
 
 from app.geo.geo_analysis import aggregate_geography, supported_location_evidence
 from app.geo.geographic_extractor import GeographicEvidenceExtractor
+from app.preprocessing.cleaner import clean_documents
+from app.preprocessing.splitter import split_documents
 from app.rag.loader import load_canonical_cti_csv
+from app.vector_db.faiss_store import FAISSVectorStore
+from evaluate_geo_retrieval import audit_index
 
 
 ROOT = Path(__file__).parent
@@ -82,6 +86,34 @@ def test_analysis_counts_distinct_records_and_separates_associations():
     assert supported_location_evidence(records, country="India") == supported_location_evidence(records, country="india")
     region_report = aggregate_geography(records, group_by="region")
     assert region_report["evidence_supported_counts"]["South Asia"]["count"] == 1
+
+
+def test_reviewed_geographic_evidence_survives_faiss_roundtrip(tmp_path):
+    reviewed = json.loads(EVALUATION.read_text(encoding="utf-8"))["records"]
+    source_ids = {row["source_record_id"] for row in reviewed}
+    frame = pd.read_csv(CSV)
+    csv_path = tmp_path / "reviewed.csv"
+    frame[frame["Pulse_ID"].isin(source_ids)].to_csv(csv_path, index=False)
+
+    source = load_canonical_cti_csv(csv_path)
+    chunks = split_documents(clean_documents(source), chunk_size=300)
+    assert len(chunks) > len(source)
+    store = FAISSVectorStore(dimension=2)
+    store.add_documents(chunks, [[1.0, 0.0]] * len(chunks))
+    path = str(tmp_path / "index")
+    store.save(path)
+
+    indexed = FAISSVectorStore.load(path).documents
+    summary = audit_index(indexed, csv_path)
+    assert summary["indexed_chunks"] == len(chunks)
+    assert summary["source_rows"] == len(source)
+    assert {doc.metadata["source_record_id"] for doc in indexed} == source_ids
+    assert summary["chunks_with_evidence"] > 0
+    for role in (
+        "victim_location", "target_location", "incident_location",
+        "claimed_actor_origin", "infrastructure_location",
+    ):
+        assert summary["claims_by_role_and_status"][role]["supported"] > 0
 
 
 def test_actual_otx_evaluation_labels_and_metrics():

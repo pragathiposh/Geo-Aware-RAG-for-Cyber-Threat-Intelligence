@@ -1,6 +1,7 @@
 import re
 from typing import Any
 
+from app.geo.geo_resolver import GeoResolver
 
 class CTIQueryParser:
     """
@@ -33,31 +34,22 @@ class CTIQueryParser:
         "exploit",
     ]
 
-    COUNTRIES = {
-        "united states": "United States",
-        "united states of america": "United States",
-        "usa": "United States",
-        "us": "United States",
+    COUNTRIES = GeoResolver.COUNTRY_ALIASES
+    _COUNTRY_MENTIONS = re.compile(
+        r"(?<!\w)(?:" + "|".join(
+            "(?-i:US)" if alias == "us" else re.escape(alias)
+            for alias in sorted(COUNTRIES, key=len, reverse=True)
+        ) + r")(?!\w)",
+        re.IGNORECASE,
+    )
 
-        "united kingdom": "United Kingdom",
-        "uk": "United Kingdom",
-
-        "india": "India",
-        "canada": "Canada",
-        "australia": "Australia",
-        "germany": "Germany",
-        "france": "France",
-        "japan": "Japan",
-        "china": "China",
-        "singapore": "Singapore",
-        "portugal": "Portugal",
-        "israel": "Israel",
-        "iran": "Iran",
-        "croatia": "Croatia",
-        "spain": "Spain",
-        "taiwan": "Taiwan",
-        "united arab emirates": "United Arab Emirates",
-    }
+    @classmethod
+    def country_mentions(cls, query: str) -> set[str]:
+        """Find distinct countries while preserving the US/pronoun distinction."""
+        return {
+            cls.COUNTRIES[match.group().casefold()]
+            for match in cls._COUNTRY_MENTIONS.finditer(re.sub(r"\s+", " ", query))
+        }
 
     INDUSTRIES = [
         "healthcare",
@@ -131,7 +123,7 @@ class CTIQueryParser:
 
         for country_alias, canonical_name in countries:
 
-            pattern = rf"\b{re.escape(country_alias)}\b"
+            pattern = rf"(?<!\w){re.escape(country_alias)}(?!\w)"
 
             if re.search(
                 pattern,
