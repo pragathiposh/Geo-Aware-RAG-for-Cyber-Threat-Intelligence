@@ -12,7 +12,7 @@ export function getApiBaseUrl(config = globalThis.GEORAG_CONFIG) {
   }
 }
 
-export async function queryCTI(query, { fetchImpl = globalThis.fetch, baseUrl } = {}) {
+export async function queryCTI(query, { fetchImpl = globalThis.fetch, baseUrl, responseMode = "extractive" } = {}) {
   const cleanQuery = String(query ?? "").trim();
   if (!cleanQuery) throw new Error("Enter a CTI question before submitting.");
   if (cleanQuery.length > 4000) throw new Error("Queries must be 4,000 characters or fewer.");
@@ -22,7 +22,7 @@ export async function queryCTI(query, { fetchImpl = globalThis.fetch, baseUrl } 
     response = await fetchImpl(`${apiUrl}/query`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query: cleanQuery }),
+      body: JSON.stringify(responseMode === "extractive" ? { query: cleanQuery } : { query: cleanQuery, response_mode: responseMode }),
     });
   } catch {
     throw new Error("Could not reach the CTI API. Check that the backend is running and the configured API address is correct.");

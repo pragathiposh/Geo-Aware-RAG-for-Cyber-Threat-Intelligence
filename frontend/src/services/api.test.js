@@ -48,3 +48,15 @@ test("KEV lookup normalizes CVEs and reports upstream errors", async () => {
     fetchImpl: async () => ({ ok: false, status: 504, json: async () => ({ detail: "Upstream timed out" }) }),
   }), /Upstream timed out/);
 });
+
+test("summary mode is opt-in on the wire", async () => {
+  const result = await queryCTI("Kyber evidence", {
+    responseMode: "grounded_summary",
+    baseUrl: "http://localhost:8000",
+    fetchImpl: async (_url, options) => {
+      assert.deepEqual(JSON.parse(options.body), { query: "Kyber evidence", response_mode: "grounded_summary" });
+      return { ok: true, json: async () => ({ answer_mode: "grounded_summary" }) };
+    },
+  });
+  assert.equal(result.answer_mode, "grounded_summary");
+});

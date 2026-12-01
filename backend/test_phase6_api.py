@@ -181,3 +181,17 @@ def test_missing_index_is_retryable_without_loading_models(tmp_path, monkeypatch
     assert not main.app.state.pipeline_init_failed
     main.app.state.pipeline_factory = FakePipeline
     assert main.query_cti(QueryRequest(query="Retry")).sources
+
+
+def test_summary_mode_passes_through_api_and_is_opt_in():
+    class SummaryPipeline(FakePipeline):
+        def query(self, user_query, *, response_mode="extractive"):
+            return {**super().query(user_query), "answer_mode": (
+                "grounded_summary" if response_mode == "grounded_summary" else "qwen_selected_evidence"
+            )}
+
+    main.app.state.pipeline = SummaryPipeline()
+    assert main.query_cti(QueryRequest(query="Kyber")).answer_mode == "qwen_selected_evidence"
+    assert main.query_cti(QueryRequest(query="Kyber", response_mode="grounded_summary")).answer_mode == "grounded_summary"
+    with pytest.raises(ValidationError):
+        QueryRequest(query="Kyber", response_mode="unsupported")

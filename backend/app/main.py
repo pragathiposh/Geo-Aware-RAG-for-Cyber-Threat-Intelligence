@@ -27,6 +27,7 @@ from fastapi.encoders import jsonable_encoder
 
 from app.api.schemas import HealthResponse, QueryRequest, QueryResponse, ReadinessResponse, SourceDocument
 from app.rag.document_identity import get_chunk_id, get_source_record_id
+from app.threat_analysis.correlation import ThreatCorrelationEngine
 from app.threat_analysis.cti_mapper import cve_mentions
 
 logger = logging.getLogger("georag.api")
@@ -230,6 +231,7 @@ def _serialize_sources(result: dict[str, Any]) -> list[SourceDocument]:
             malware_families=jsonable_encoder(metadata.get("malware_families")),
             industries=jsonable_encoder(metadata.get("industries")),
             threat_actors=_sanitize_public(jsonable_encoder(_as_list(canonical.get("threat_actors")))),
+            campaigns=list(ThreatCorrelationEngine.reported_campaigns(canonical).values()),
             vulnerabilities=_as_list(canonical.get("vulnerabilities")) or cve_mentions(
                 str(metadata.get("title") or ""), canonical.get("description") or document.page_content,
             ),
@@ -246,7 +248,8 @@ def _serialize_sources(result: dict[str, Any]) -> list[SourceDocument]:
 def query_cti(request: QueryRequest) -> QueryResponse:
     request_id = uuid.uuid4().hex
     try:
-        result = _get_pipeline().query(user_query=request.query)
+        options = {"response_mode": request.response_mode} if request.response_mode != "extractive" else {}
+        result = _get_pipeline().query(user_query=request.query, **options)
         agent_results = result.get("agent_results", {}) or {}
         geo_data = (agent_results.get("geographic", {}).get("output_data", {}) or {})
         correlation_data = (agent_results.get("correlation", {}).get("output_data", {}) or {})

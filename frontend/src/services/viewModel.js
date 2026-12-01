@@ -37,6 +37,7 @@ export function buildDashboardView(response) {
       malware_families: list(source.malware_families),
       industries: list(source.industries),
       threat_actors: list(source.threat_actors),
+      campaigns: list(source.campaigns),
       vulnerabilities: list(source.vulnerabilities),
       countries: list(source.country_associations ?? source.countries),
       geographic_evidence: list(source.geographic_evidence),

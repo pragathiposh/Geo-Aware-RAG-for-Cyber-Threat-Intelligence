@@ -1,10 +1,14 @@
 from typing import Any
 
+from app.rag.prompt import PromptBudgetExceeded
+
 import torch
 from transformers import (
     AutoModelForCausalLM,
     AutoTokenizer,
 )
+
+
 
 
 class CTIGenerator:
@@ -114,7 +118,7 @@ class CTIGenerator:
             )
         inputs = self.tokenizer(prompt, return_tensors="pt", add_special_tokens=False)
         if inputs["input_ids"].shape[1] > 4096:
-            raise ValueError("Prompt exceeds the input token budget")
+            raise PromptBudgetExceeded("Prompt exceeds the input token budget")
 
         # --------------------------------------------------
         # Move tensors to selected device

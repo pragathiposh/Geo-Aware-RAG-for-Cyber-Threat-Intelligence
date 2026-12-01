@@ -21,6 +21,23 @@ function metadataValues(values, className = "meta-chip") {
   return values.filter((value) => value !== "" && value !== null && value !== undefined).map((value) => element("span", className, typeof value === "object" ? value.name ?? value.value ?? JSON.stringify(value) : value));
 }
 
+const geographicRoleLabels = {
+  victim_location: "Victim location",
+  target_location: "Target location",
+  incident_location: "Incident location",
+  claimed_actor_origin: "Claimed actor origin",
+  infrastructure_location: "Infrastructure location",
+};
+
+function sourceLink(sources, recordId, excerpt) {
+  const matches = sources.filter((source) => source.source_record_id === recordId);
+  const source = matches.find((item) => excerpt && item.excerpt?.includes(excerpt)) ?? matches[0];
+  if (!source) return element("span", "", recordId ?? "Unknown source");
+  const link = element("a", "source-citation", `[S${source.rank}] ${source.title ?? recordId}`);
+  link.href = `#source-${source.rank}`;
+  return link;
+}
+
 function renderGeography(model) {
   const root = $("#geo-content"); clear(root);
   const evidence = model.geographic.evidence;
@@ -37,10 +54,14 @@ function renderGeography(model) {
     for (const claim of evidence) {
       const tr = element("tr");
       tr.append(element("td", "", claim.country ?? claim.region ?? "Location unspecified"));
-      const role = element("td"); role.append(element("span", `role-pill ${claim.role ?? "mention"}`, claim.role ?? "Unclassified")); tr.append(role);
-      tr.append(element("td", "", claim.source_record_id ?? "Unknown"));
+      const role = element("td"); role.append(element("span", `role-pill ${claim.role ?? "mention"}`, geographicRoleLabels[claim.role] ?? "Unclassified")); tr.append(role);
+      const citation = element("td");
+      citation.append(sourceLink(model.sources, claim.source_record_id, claim.evidence_text));
+      tr.append(citation);
       const text = element("td"); text.append(element("span", "", claim.evidence_text ?? "Evidence text unavailable"));
       const status = claim.status ?? "unknown";
+      if (Number.isFinite(claim.confidence)) text.append(element("small", "", `Extraction confidence ${claim.confidence.toFixed(2)} / 1.00`));
+      if (claim.uncertainty) text.append(element("small", "", claim.uncertainty));
       text.append(element("small", "", `${claim.extraction_method ?? "Extraction method unavailable"} · ${status}`)); tr.append(text);
       body.append(tr);
     }
@@ -80,7 +101,11 @@ function renderCorrelations(model) {
     item.append(header);
     const entities = (relation.matched_entities ?? []).map((entry) => `${entry.entity_type}: ${entry.normalized_value}`).join(" · ");
     item.append(element("p", "", [relation.explanation, entities, (relation.relationship_types ?? []).join(", ")].filter(Boolean).join(" — ")));
-    for (const ev of (relation.supporting_evidence ?? []).slice(0, 3)) item.append(element("p", "", `${ev.source_record_id}: ${ev.text ?? ""}`));
+    for (const ev of (relation.supporting_evidence ?? []).slice(0, 3)) {
+      const support = element("p");
+      support.append(sourceLink(model.sources, ev.source_record_id, ev.text), document.createTextNode(` · ${ev.text ?? ""}`));
+      item.append(support);
+    }
     root.append(item);
   }
   root.append(element("p", "empty-copy", "Relationship strength is an uncalibrated evidence heuristic, not proof of a shared campaign."));
@@ -129,8 +154,11 @@ function renderSources(model) {
       const name = technique.name ?? technique.technique_name;
       return [id, name].filter(Boolean).join(" — ");
     }), "meta-chip attack-chip"));
-    chips.append(...metadataValues(source.malware_families), ...metadataValues(source.industries));
-    chips.append(...metadataValues(source.threat_actors.map((actor) => actor.name)), ...metadataValues(source.vulnerabilities));
+    for (const [label, values] of [
+      ["Malware", source.malware_families], ["Industry", source.industries],
+      ["Actor", source.threat_actors.map((actor) => actor.name)], ["Campaign", source.campaigns],
+      ["CVE", source.vulnerabilities],
+    ]) chips.append(...metadataValues(values.filter(Boolean).map((value) => `${label} · ${value}`)));
     if (chips.childNodes.length) card.append(chips);
     if (source.countries.length) {
       const countries = element("p", "source-geo", `Source-associated countries: ${source.countries.join(", ")} · not incident-location evidence`); card.append(countries);
@@ -171,6 +199,7 @@ function render(response) {
     }
   });
   $("#answer-mode").textContent = {
+    grounded_summary: "Grounded summary",
     qwen_selected_evidence: "Evidence selected by Qwen",
     evidence_fallback: "Evidence fallback",
     insufficient_evidence: "Insufficient evidence",
@@ -194,7 +223,7 @@ form.addEventListener("submit", async (event) => {
   button.disabled = true; button.querySelector(".button-label").textContent = "ANALYZING…";
   requestState.textContent = "Retrieving reports and running selected analyses…";
   try {
-    const payload = await queryCTI(query);
+    const payload = await queryCTI(query, { responseMode: $("#response-mode").value });
     render(payload);
     requestState.textContent = "Analysis complete. Review the source evidence and uncertainty alongside the answer.";
   } catch (error) {
