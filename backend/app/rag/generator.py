@@ -68,9 +68,10 @@ class CTIGenerator:
 
         print("\nLoading language model...")
 
-        model: Any = AutoModelForCausalLM.from_pretrained(
-            self.model_name
-        )
+        model_options = {}
+        if self.device == "cuda":
+            model_options["dtype"] = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+        model: Any = AutoModelForCausalLM.from_pretrained(self.model_name, **model_options)
 
         self.model: Any = model
 

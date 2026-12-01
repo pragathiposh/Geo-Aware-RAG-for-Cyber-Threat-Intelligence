@@ -2,11 +2,9 @@ import argparse
 from pathlib import Path
 
 from app.rag.loader import load_canonical_cti_csv
-from app.collectors.mitre_attack import load_attack
 from app.preprocessing.cleaner import clean_documents
 from app.preprocessing.splitter import split_documents
 from app.embeddings.model import EmbeddingModel
-from app.threat_analysis.attack_enricher import ATTACKEnricher
 from app.vector_db.faiss_store import FAISSVectorStore
 
 
@@ -19,6 +17,7 @@ EMBEDDING_DIMENSION = 384
 parser = argparse.ArgumentParser(description="Build a canonical GeoRAG CTI vector store.")
 parser.add_argument("--csv", default=CSV_PATH, help="Source OTX CSV path")
 parser.add_argument("--output", default=DEFAULT_VECTOR_STORE_PATH, help="New output directory (must not already exist)")
+parser.add_argument("--skip-attack-enrichment", action="store_true", help="Skip MITRE ATT&CK enrichment while retaining geographic evidence")
 args = parser.parse_args()
 output_path = Path(args.output)
 if output_path.exists():
@@ -38,7 +37,12 @@ print("=" * 60)
 
 print("\n[1/6] Loading CTI documents...")
 
-attack_enricher = ATTACKEnricher(load_attack())
+attack_enricher = None
+if not args.skip_attack_enrichment:
+    from app.collectors.mitre_attack import load_attack
+    from app.threat_analysis.attack_enricher import ATTACKEnricher
+
+    attack_enricher = ATTACKEnricher(load_attack())
 documents = load_canonical_cti_csv(args.csv, attack_enricher=attack_enricher)
 
 print(
@@ -147,6 +151,7 @@ print(
 
 print("\nSaving vector store...")
 
+output_path.mkdir(parents=True, exist_ok=False)
 vector_store.save(
     str(output_path)
 )

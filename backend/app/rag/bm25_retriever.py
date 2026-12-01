@@ -68,6 +68,8 @@ class CTIBM25Retriever:
         self,
         query: str,
         top_k: int = 20,
+        *,
+        subset: list[int] | None = None,
     ) -> list[tuple[Document, float]]:
 
         if not query or not query.strip():
@@ -81,26 +83,29 @@ class CTIBM25Retriever:
         if not query_tokens:
             return []
 
-        scores = self.bm25.get_scores(query_tokens)
+        if subset is None:
+            scores = self.bm25.get_scores(query_tokens)
+            rows = range(len(scores))
+        else:
+            rows = subset
+            scores = self.bm25.get_batch_scores(query_tokens, rows)
 
-        ranked_indices = sorted(
-            range(len(scores)),
-            key=lambda index: scores[index],
+        ranked = sorted(
+            zip(rows, scores),
+            key=lambda item: item[1],
             reverse=True,
         )
 
         results: list[tuple[Document, float]] = []
 
-        for index in ranked_indices[:top_k]:
-            score = float(scores[index])
-
+        for index, score in ranked[:top_k]:
             if score <= 0:
                 continue
 
             results.append(
                 (
                     self.documents[index],
-                    score,
+                    float(score),
                 )
             )
 

@@ -38,10 +38,11 @@ class RAGRetriever:
         self.vector_store = FAISSVectorStore.load(
             vector_store_path
         )
+        self.vector_store.enable_gpu_search()
 
         print(
             f"FAISS vector store loaded: "
-            f"{self.vector_store.index.ntotal} vectors."
+            f"{self.vector_store.index.ntotal} vectors, search on {self.vector_store.search_device}."
         )
 
         print("RAG retriever initialized successfully.")
@@ -166,3 +167,13 @@ class RAGRetriever:
         )
 
         return results
+
+    def retrieve_semantic_with_subset(
+        self, query: str, top_k: int, subset: list[int],
+    ) -> tuple[list[tuple[Document, float]], list[tuple[Document, float]]]:
+        """Search the regular index and a metadata-selected subset with one embedding."""
+        embedding = self.embedding_model.encode_single(query)
+        return (
+            self.vector_store.search(embedding, top_k=top_k),
+            self.vector_store.search(embedding, top_k=len(subset), subset=subset),
+        )
